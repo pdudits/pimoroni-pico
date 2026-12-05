@@ -81,8 +81,11 @@ class Hub75 {
     uint r_shift = 0;
     uint g_shift = 10;
     uint b_shift = 20;
-    Pixel *back_buffer;
+    Pixel *front_buffer = nullptr;
+    Pixel *back_buffer = nullptr;
     bool managed_buffer = false;
+    bool double_buffer = true;
+    volatile bool frame_ready = false;
     PanelType panel_type;
     bool inverted_stb = false;
     COLOR_ORDER color_order;
@@ -140,7 +143,8 @@ class Hub75 {
     Hub75(uint width, uint height) : Hub75(width, height, nullptr) {};
     Hub75(uint width, uint height, Pixel *buffer) : Hub75(width, height, buffer, PANEL_GENERIC) {};
     Hub75(uint width, uint height, Pixel *buffer, PanelType panel_type) : Hub75(width, height, buffer, panel_type, false) {};
-    Hub75(uint width, uint height, Pixel *buffer, PanelType panel_type, bool inverted_stb, COLOR_ORDER color_order=COLOR_ORDER::RGB);
+    Hub75(uint width, uint height, Pixel *buffer, PanelType panel_type, bool inverted_stb, bool double_buffer) : Hub75(width, height, buffer, panel_type, inverted_stb, COLOR_ORDER::RGB, double_buffer) {};
+    Hub75(uint width, uint height, Pixel *buffer, PanelType panel_type, bool inverted_stb, COLOR_ORDER color_order=COLOR_ORDER::RGB, bool double_buffer=true);
     ~Hub75();
 
     void FM6126A_write_register(uint16_t value, uint8_t position);
@@ -155,5 +159,6 @@ class Hub75 {
     void stop(irq_handler_t handler);
     void dma_complete();
     void update(PicoGraphics *graphics);
+    void present();
     };
 }

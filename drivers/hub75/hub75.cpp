@@ -8,8 +8,38 @@
 
 namespace pimoroni {
 
-Hub75::Hub75(uint width, uint height, Pixel *buffer, PanelType panel_type, bool inverted_stb, COLOR_ORDER color_order)
- : width(width), height(height), panel_type(panel_type), inverted_stb(inverted_stb), color_order(color_order)
+Pixel hsv_to_rgb(float h, float s, float v) {
+    if(h < 0.0f) {
+        h = 1.0f + fmod(h, 1.0f);
+    }
+
+    int i = int(h * 6);
+    float f = h * 6 - i;
+
+    v = v * 255.0f;
+
+    float sv = s * v;
+    float fsv = f * sv;
+
+    auto p = uint8_t(-sv + v);
+    auto q = uint8_t(-fsv + v);
+    auto t = uint8_t(fsv - sv + v);
+
+    uint8_t bv = uint8_t(v);
+
+    switch (i % 6) {
+        default:
+        case 0: return Pixel(bv, t, p);
+        case 1: return Pixel(q, bv, p);
+        case 2: return Pixel(p, bv, t);
+        case 3: return Pixel(p, q, bv);
+        case 4: return Pixel(t, p, bv);
+        case 5: return Pixel(bv, p, q);
+    }
+}
+
+Hub75::Hub75(uint width, uint height, Pixel *buffer, PanelType panel_type, bool inverted_stb, COLOR_ORDER color_order, bool double_buffer)
+ : width(width), height(height), double_buffer(double_buffer), panel_type(panel_type), inverted_stb(inverted_stb), color_order(color_order)
  {
     // Set up allllll the GPIO
     gpio_init(pin_r0); gpio_set_function(pin_r0, GPIO_FUNC_SIO); gpio_set_dir(pin_r0, true); gpio_put(pin_r0, 0);
@@ -30,12 +60,29 @@ Hub75::Hub75(uint width, uint height, Pixel *buffer, PanelType panel_type, bool 
     gpio_init(pin_stb); gpio_set_function(pin_stb, GPIO_FUNC_SIO); gpio_set_dir(pin_stb, true); gpio_put(pin_clk, !stb_polarity);
     gpio_init(pin_oe); gpio_set_function(pin_oe, GPIO_FUNC_SIO); gpio_set_dir(pin_oe, true); gpio_put(pin_clk, !oe_polarity);
 
-    if (buffer == nullptr) {
-        back_buffer = new Pixel[width * height];
-        managed_buffer = true;
+    if (double_buffer) {
+        if (buffer == nullptr) {
+            front_buffer = new Pixel[width * height];
+            back_buffer = new Pixel[width * height];
+            managed_buffer = true;
+        } else {
+            // Callers must supply 2 * width * height Pixels for double buffering
+            front_buffer = buffer;
+            back_buffer = buffer + width * height;
+            managed_buffer = false;
+        }
+        std::fill(front_buffer, front_buffer + width * height, Pixel());
+        std::fill(back_buffer, back_buffer + width * height, Pixel());
     } else {
-        back_buffer = buffer;
-        managed_buffer = false;
+        if (buffer == nullptr) {
+            back_buffer = new Pixel[width * height];
+            managed_buffer = true;
+        } else {
+            back_buffer = buffer;
+            managed_buffer = false;
+        }
+        front_buffer = back_buffer;
+        std::fill(back_buffer, back_buffer + width * height, Pixel());
     }
 
     if (brightness == 0) {
@@ -182,10 +229,11 @@ void Hub75::start(irq_handler_t handler) {
 
         row = 0;
         bit = 0;
+        frame_ready = false;
 
         hub75_data_rgb888_set_shift(pio, sm_data, data_prog_offs, bit);
         dma_channel_set_trans_count(dma_channel, width * 2, false);
-        dma_channel_set_read_addr(dma_channel, &back_buffer, true);
+        dma_channel_set_read_addr(dma_channel, front_buffer, true);
     }
 }
 
@@ -200,6 +248,7 @@ void Hub75::stop(irq_handler_t handler) {
         dma_channel_abort(dma_channel);
         dma_channel_acknowledge_irq0(dma_channel);
         dma_channel_unclaim(dma_channel);
+        dma_channel = -1;
     }
 
     if(pio_sm_is_claimed(pio, sm_data)) {
@@ -230,6 +279,9 @@ void Hub75::stop(irq_handler_t handler) {
 
 Hub75::~Hub75() {
     if (managed_buffer) {
+        if (front_buffer != nullptr && front_buffer != back_buffer) {
+            delete[] front_buffer;
+        }
         delete[] back_buffer;
     }
 }
@@ -268,12 +320,19 @@ void Hub75::dma_complete() {
             bit++;
             if (bit == BIT_DEPTH) {
                 bit = 0;
+                if (double_buffer && frame_ready) {
+                    // Swap at the start of a new frame, before scheduling row 0.
+                    Pixel *tmp = front_buffer;
+                    front_buffer = back_buffer;
+                    back_buffer = tmp;
+                    frame_ready = false;
+                }
             }
             hub75_data_rgb888_set_shift(pio, sm_data, data_prog_offs, bit);
         }
 
         dma_channel_set_trans_count(dma_channel, width * 2, false);
-        dma_channel_set_read_addr(dma_channel, &back_buffer[row * width * 2], true);
+        dma_channel_set_read_addr(dma_channel, &front_buffer[row * width * 2], true);
     }
 }
 
@@ -386,6 +445,19 @@ void Hub75::update(PicoGraphics *graphics) {
                 offset += length / sizeof(RGB888);
             }
         });
+    }
+    if (double_buffer) {
+        present();
+    }
+}
+
+void Hub75::present() {
+    if (!double_buffer || dma_channel < 0) {
+        return;
+    }
+    frame_ready = true;
+    while (frame_ready) {
+        tight_loop_contents();
     }
 }
 }
