@@ -86,7 +86,8 @@ mp_obj_t Hub75_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, c
         ARG_buffer,
         ARG_panel_type,
         ARG_stb_invert,
-        ARG_color_order
+        ARG_color_order,
+        ARG_double_buffer
     };
     static const mp_arg_t allowed_args[] = {
         { MP_QSTR_width, MP_ARG_REQUIRED | MP_ARG_INT },
@@ -95,6 +96,7 @@ mp_obj_t Hub75_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, c
         { MP_QSTR_panel_type, MP_ARG_INT, {.u_int = 0} },
         { MP_QSTR_stb_invert, MP_ARG_INT, {.u_int = 0} },
         { MP_QSTR_color_order, MP_ARG_INT, {.u_int = (uint8_t)Hub75::COLOR_ORDER::RGB} },
+        { MP_QSTR_double_buffer, MP_ARG_INT, {.u_int = 1} },
     };
 
     // Parse args.
@@ -106,23 +108,25 @@ mp_obj_t Hub75_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, c
     PanelType paneltype = (PanelType)args[ARG_panel_type].u_int;
     bool stb_invert = args[ARG_stb_invert].u_int;
     Hub75::COLOR_ORDER color_order = (Hub75::COLOR_ORDER)args[ARG_color_order].u_int;
+    bool double_buffer = args[ARG_double_buffer].u_int;
 
     Pixel *buffer = nullptr;
+    size_t buffer_pixels = (double_buffer ? 2 : 1) * width * height;
 
     if (args[ARG_buffer].u_obj) {
         mp_buffer_info_t bufinfo;
         mp_get_buffer_raise(args[ARG_buffer].u_obj, &bufinfo, MP_BUFFER_RW);
         buffer = (Pixel *)bufinfo.buf;
-        if(bufinfo.len < (size_t)(width * height * sizeof(Pixel))) {
+        if(bufinfo.len < (size_t)(buffer_pixels * sizeof(Pixel))) {
             mp_raise_ValueError(MP_ERROR_TEXT("Supplied buffer is too small!"));
         }
     } else {
-        buffer = m_new(Pixel, width * height);
+        buffer = m_new(Pixel, buffer_pixels);
     }
 
     hub75_obj = mp_obj_malloc_with_finaliser(_Hub75_obj_t, &Hub75_type);
     hub75_obj->buf = buffer;
-    hub75_obj->hub75 = m_new_class(Hub75, width, height, buffer, paneltype, stb_invert, color_order);
+    hub75_obj->hub75 = m_new_class(Hub75, width, height, buffer, paneltype, stb_invert, color_order, double_buffer);
 
     return MP_OBJ_FROM_PTR(hub75_obj);
 }
@@ -178,6 +182,175 @@ mp_obj_t Hub75_set_pixel(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_a
     _Hub75_obj_t *self = MP_OBJ_TO_PTR2(args[ARG_self].u_obj, _Hub75_obj_t);
     self->hub75->set_pixel(x, y, r, g, b);
 
+    return mp_const_none;
+}
+
+mp_obj_t Hub75_set_color(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+    enum { ARG_self, ARG_x, ARG_y, ARG_color };
+    static const mp_arg_t allowed_args[] = {
+        { MP_QSTR_, MP_ARG_REQUIRED | MP_ARG_OBJ },
+        { MP_QSTR_x, MP_ARG_REQUIRED | MP_ARG_INT },
+        { MP_QSTR_y, MP_ARG_REQUIRED | MP_ARG_INT },
+        { MP_QSTR_color, MP_ARG_REQUIRED | MP_ARG_INT },
+    };
+
+    mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
+    mp_arg_parse_all(n_args, pos_args, kw_args, MP_ARRAY_SIZE(allowed_args), allowed_args, args);
+
+    Pixel c;
+    c.color = args[ARG_color].u_int;
+
+    _Hub75_obj_t *self = MP_OBJ_TO_PTR2(args[ARG_self].u_obj, _Hub75_obj_t);
+    self->hub75->set_color(args[ARG_x].u_int, args[ARG_y].u_int, c);
+
+    return mp_const_none;
+}
+
+mp_obj_t Hub75_set_rgb(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+    enum { ARG_self, ARG_x, ARG_y, ARG_r, ARG_g, ARG_b };
+    static const mp_arg_t allowed_args[] = {
+        { MP_QSTR_, MP_ARG_REQUIRED | MP_ARG_OBJ },
+        { MP_QSTR_x, MP_ARG_REQUIRED | MP_ARG_INT },
+        { MP_QSTR_y, MP_ARG_REQUIRED | MP_ARG_INT },
+        { MP_QSTR_r, MP_ARG_REQUIRED | MP_ARG_INT },
+        { MP_QSTR_g, MP_ARG_REQUIRED | MP_ARG_INT },
+        { MP_QSTR_b, MP_ARG_REQUIRED | MP_ARG_INT }
+    };
+
+    mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
+    mp_arg_parse_all(n_args, pos_args, kw_args, MP_ARRAY_SIZE(allowed_args), allowed_args, args);
+
+    _Hub75_obj_t *self = MP_OBJ_TO_PTR2(args[ARG_self].u_obj, _Hub75_obj_t);
+    self->hub75->set_pixel(args[ARG_x].u_int, args[ARG_y].u_int,
+                           args[ARG_r].u_int, args[ARG_g].u_int, args[ARG_b].u_int);
+
+    return mp_const_none;
+}
+
+mp_obj_t Hub75_set_hsv(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+    enum { ARG_self, ARG_x, ARG_y, ARG_h, ARG_s, ARG_v };
+    static const mp_arg_t allowed_args[] = {
+        { MP_QSTR_, MP_ARG_REQUIRED | MP_ARG_OBJ },
+        { MP_QSTR_x, MP_ARG_REQUIRED | MP_ARG_INT },
+        { MP_QSTR_y, MP_ARG_REQUIRED | MP_ARG_INT },
+        { MP_QSTR_h, MP_ARG_REQUIRED | MP_ARG_OBJ },
+        { MP_QSTR_s, MP_ARG_REQUIRED | MP_ARG_OBJ },
+        { MP_QSTR_v, MP_ARG_REQUIRED | MP_ARG_OBJ }
+    };
+
+    mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
+    mp_arg_parse_all(n_args, pos_args, kw_args, MP_ARRAY_SIZE(allowed_args), allowed_args, args);
+
+    _Hub75_obj_t *self = MP_OBJ_TO_PTR2(args[ARG_self].u_obj, _Hub75_obj_t);
+    self->hub75->set_color(args[ARG_x].u_int, args[ARG_y].u_int,
+                           hsv_to_rgb(mp_obj_get_float(args[ARG_h].u_obj),
+                                      mp_obj_get_float(args[ARG_s].u_obj),
+                                      mp_obj_get_float(args[ARG_v].u_obj)));
+
+    return mp_const_none;
+}
+
+mp_obj_t Hub75_set_color_masked(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+    enum { ARG_self, ARG_x, ARG_y, ARG_mask, ARG_color };
+    static const mp_arg_t allowed_args[] = {
+        { MP_QSTR_, MP_ARG_REQUIRED | MP_ARG_OBJ },
+        { MP_QSTR_x, MP_ARG_REQUIRED | MP_ARG_INT },
+        { MP_QSTR_y, MP_ARG_REQUIRED | MP_ARG_INT },
+        { MP_QSTR_mask, MP_ARG_REQUIRED | MP_ARG_INT },
+        { MP_QSTR_color, MP_ARG_REQUIRED | MP_ARG_INT },
+    };
+
+    mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
+    mp_arg_parse_all(n_args, pos_args, kw_args, MP_ARRAY_SIZE(allowed_args), allowed_args, args);
+
+    Pixel c;
+    c.color = args[ARG_color].u_int;
+    uint32_t mask = args[ARG_mask].u_int;
+
+    _Hub75_obj_t *self = MP_OBJ_TO_PTR2(args[ARG_self].u_obj, _Hub75_obj_t);
+    for(auto py = 0; py < 32; py++) {
+        if(mask & (1u << py)) {
+            self->hub75->set_color(args[ARG_x].u_int, py + args[ARG_y].u_int, c);
+        }
+    }
+
+    return mp_const_none;
+}
+
+mp_obj_t Hub75_set_all_color(mp_obj_t self_in, mp_obj_t color) {
+    _Hub75_obj_t *self = MP_OBJ_TO_PTR2(self_in, _Hub75_obj_t);
+
+    Pixel c;
+    c.color = mp_obj_get_int(color);
+
+    for(auto x = 0u; x < self->hub75->width; x++) {
+        for(auto y = 0u; y < self->hub75->height; y++) {
+            self->hub75->set_color(x, y, c);
+        }
+    }
+
+    return mp_const_none;
+}
+
+mp_obj_t Hub75_set_all_hsv(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+    enum { ARG_self, ARG_h, ARG_s, ARG_v };
+    static const mp_arg_t allowed_args[] = {
+        { MP_QSTR_, MP_ARG_REQUIRED | MP_ARG_OBJ },
+        { MP_QSTR_h, MP_ARG_REQUIRED | MP_ARG_OBJ },
+        { MP_QSTR_s, MP_ARG_REQUIRED | MP_ARG_OBJ },
+        { MP_QSTR_v, MP_ARG_REQUIRED | MP_ARG_OBJ }
+    };
+
+    mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
+    mp_arg_parse_all(n_args, pos_args, kw_args, MP_ARRAY_SIZE(allowed_args), allowed_args, args);
+
+    Pixel c = hsv_to_rgb(mp_obj_get_float(args[ARG_h].u_obj),
+                         mp_obj_get_float(args[ARG_s].u_obj),
+                         mp_obj_get_float(args[ARG_v].u_obj));
+
+    _Hub75_obj_t *self = MP_OBJ_TO_PTR2(args[ARG_self].u_obj, _Hub75_obj_t);
+    for(auto x = 0u; x < self->hub75->width; x++) {
+        for(auto y = 0u; y < self->hub75->height; y++) {
+            self->hub75->set_color(x, y, c);
+        }
+    }
+
+    return mp_const_none;
+}
+
+mp_obj_t Hub75_color(mp_obj_t r, mp_obj_t g, mp_obj_t b) {
+    return mp_obj_new_int(Pixel(mp_obj_get_int(r), mp_obj_get_int(g), mp_obj_get_int(b)).color);
+}
+
+mp_obj_t Hub75_color_hsv(mp_obj_t h, mp_obj_t s, mp_obj_t v) {
+    return mp_obj_new_int(hsv_to_rgb(mp_obj_get_float(h), mp_obj_get_float(s), mp_obj_get_float(v)).color);
+}
+
+mp_obj_t Hub75_flip(mp_obj_t self_in) {
+    _Hub75_obj_t *self = MP_OBJ_TO_PTR2(self_in, _Hub75_obj_t);
+    self->hub75->present();
+    return mp_const_none;
+}
+
+mp_obj_t Hub75_flip_and_clear(mp_obj_t self_in, mp_obj_t color) {
+    _Hub75_obj_t *self = MP_OBJ_TO_PTR2(self_in, _Hub75_obj_t);
+
+    self->hub75->present();
+
+    Pixel c;
+    c.color = mp_obj_get_int(color);
+    for(auto x = 0u; x < self->hub75->width; x++) {
+        for(auto y = 0u; y < self->hub75->height; y++) {
+            self->hub75->set_color(x, y, c);
+        }
+    }
+
+    return mp_const_none;
+}
+
+mp_obj_t Hub75_present(mp_obj_t self_in) {
+    _Hub75_obj_t *self = MP_OBJ_TO_PTR2(self_in, _Hub75_obj_t);
+    self->hub75->present();
     return mp_const_none;
 }
 
