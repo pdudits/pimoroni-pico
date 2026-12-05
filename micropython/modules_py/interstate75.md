@@ -40,6 +40,14 @@ DISPLAY_INTERSTATE75_192X64
 DISPLAY_INTERSTATE75_256X64
 ```
 
+### Double Buffering
+
+By default `Interstate75` uses a double-buffered HUB75 driver, so `board.update()` swaps in a completed frame at the next refresh instead of tearing while you draw. You can disable it if you need the old single-buffer behaviour:
+
+```python
+board = interstate75.Interstate75(display=display, double_buffer=False)
+```
+
 ### Switches
 
 Interstate75 and 75W have two switches in the front of the board. To read one of the switches, call `.switch_pressed(switch)`, where `switch` is a value from `0` to `.NUM_SWITCHES - 1`. This returns `True` when the specified switch is pressed, and `False` otherwise.
